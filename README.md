@@ -4,6 +4,7 @@
 
 # Яндекс Музыка RS + F_ckCensor
 
+
 Нативный Rust-клиент Яндекс Музыки на базе [SpolzerMod/yamusic-rs](https://github.com/SpolzerMod/yamusic-rs) со встроенной поддержкой [F_ckCensor](https://github.com/S4YN3X/F_ckCensor).
 
 [![Релиз](https://img.shields.io/github/v/release/meilleuro/yamusic-rs-fkcensor?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=ffd60a&labelColor=1c1c1f)](https://github.com/meilleuro/yamusic-rs-fkcensor/releases/latest)
@@ -59,7 +60,7 @@
 
 ## Установка и запуск (Windows 10 / 11 x64)
 
-1. Установите и запустите оригинальный [F_ckCensor](https://github.com/S4YN3X/F_ckCensor), включите подмену.
+1. Установите и запустите оригинальный [F_ckCensor](https://github.com/S4YN3X/F_ckCensor), включите подмену, папку в F_ckCensor выбирать и патчить не надо, достаточно держать его запущенным.
 2. Скачайте [`yamusic-rs.exe`](https://github.com/meilleuro/yamusic-rs-fkcensor/releases/latest/download/yamusic-rs.exe) из раздела Releases и положите в любую папку. Установщик не нужен.
 3. Запустите `yamusic-rs.exe` и авторизуйтесь по коду на [ya.ru/device](https://ya.ru/device).
 4. Проверьте работу: клиент сам подцепит запущенный `F_ckCensor`. В `%APPDATA%\yamusic-rs\log.txt` появятся строки:
