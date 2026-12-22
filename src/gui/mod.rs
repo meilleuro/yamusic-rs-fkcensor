@@ -219,6 +219,9 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     let platform = PlatformHandles::spawn(&player, cfg.discord_enabled, cfg.discord_app_id.clone());
     app.set_discord_on(cfg.discord_enabled);
+    yamusic_core::fkcensor::set_local_enabled(cfg.fkcensor_enabled);
+    app.set_fkcensor_on(cfg.fkcensor_enabled);
+    app.set_fkcensor_status(yamusic_core::fkcensor::status_text().into());
     app.set_autostart(sys::autostart_enabled());
     app.set_check_updates(cfg.check_updates);
     app.set_update_install_supported(cfg!(windows));

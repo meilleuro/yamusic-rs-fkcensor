@@ -208,10 +208,15 @@ pub struct StreamUrl {
 }
 
 impl StreamUrl {
+    pub(crate) fn is_replacement(&self) -> bool {
+        matches!(self.again, Again::Replacement { .. })
+    }
+
     pub(crate) fn expects_flac(&self) -> bool {
         let codec = match &self.again {
             Again::Variant(key) => &key.codec,
             Again::File { codec, .. } => codec,
+            Again::Replacement { .. } => return false,
         };
         codec.eq_ignore_ascii_case("flac") || codec.eq_ignore_ascii_case("flac-mp4")
     }
@@ -222,6 +227,8 @@ enum Again {
     Variant(VariantKey),
     /// get-file-info с тем же качеством и одним кодеком.
     File { quality: &'static str, codec: String },
+    /// Прямая подмена через F_ckCensor.
+    Replacement { url: String },
 }
 
 /// Ответ `account/experiments/details` → имена экспериментов с группой `on`.
@@ -411,6 +418,13 @@ impl Api {
 
     /// Что играть и его формат («FLAC», «MP3 320»). При «Превосходном» качестве — lossless.
     pub(crate) fn stream_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if let Some((url, _)) = crate::fkcensor::replacement_url(track_id) {
+            return Ok(StreamUrl {
+                format: crate::fkcensor::format_from_url(&url),
+                again: Again::Replacement { url: url.clone() },
+                url,
+            });
+        }
         if quality == 0 {
             match self.file_info(track_id, "lossless", "flac-mp4,flac") {
                 Ok((codec, url)) if codec.starts_with("flac") => {
@@ -425,6 +439,13 @@ impl Api {
 
     /// Прямая ссылка на mp3 и его формат («MP3 320»): сначала download-info, потом get-file-info.
     pub(crate) fn mp3_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if let Some((url, _)) = crate::fkcensor::replacement_url(track_id) {
+            return Ok(StreamUrl {
+                format: crate::fkcensor::format_from_url(&url),
+                again: Again::Replacement { url: url.clone() },
+                url,
+            });
+        }
         match self.stream_url_legacy(track_id, quality) {
             Ok(u) => Ok(u),
             Err(e1) => self
@@ -456,11 +477,15 @@ impl Api {
                 }
                 Ok(url)
             }
+            Again::Replacement { url } => Ok(url.clone()),
         }
     }
 
     /// Lossless без шифрования есть только как FLAC в MP4. None — у трека нет FLAC.
     pub fn flac_url(&self, track_id: &str) -> Res<Option<String>> {
+        if let Some((url, _)) = crate::fkcensor::replacement_url(track_id) {
+            return Ok((crate::fkcensor::format_from_url(&url) == "FLAC").then_some(url));
+        }
         let (codec, url) = self.file_info(track_id, "lossless", "flac-mp4,flac")?;
         Ok(codec.starts_with("flac").then_some(url))
     }

@@ -32,6 +32,8 @@ pub struct Config {
     pub volume: f32,
     pub discord_enabled: bool,
     pub discord_app_id: String,
+    /// Встроенная подмена заблокированных треков из базы FkCensorData (включена по умолчанию).
+    pub fkcensor_enabled: bool,
     /// Версия RS, в которой спрятали карточку доната: в следующей она снова видна.
     pub donate_hidden: String,
     /// system / light / dark
@@ -108,6 +110,7 @@ impl Default for Config {
             volume: 0.6,
             discord_enabled: true,
             discord_app_id: String::new(),
+            fkcensor_enabled: true,
             donate_hidden: String::new(),
             theme: "system".into(),
             quality: 0,

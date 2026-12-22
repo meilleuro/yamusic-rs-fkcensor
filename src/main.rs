@@ -25,6 +25,7 @@ fn main() -> Result<(), slint::PlatformError> {
     platform::init_config();
     log_panics();
     platform::init_process();
+    yamusic_core::fkcensor::ensure_started();
     // После обновления старая версия ещё закрывается: ждём её до 15 секунд.
     let after_update = std::env::args().any(|a| a == platform::update::AFTER_UPDATE);
     let mut claimed = platform::sys::claim_instance();

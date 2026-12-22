@@ -512,6 +512,9 @@ export global App {
     // Статус «Слушает» в профиле Discord и что с ним сейчас.
     in property <bool> discord-on;
     in property <string> discord-status;
+    // Встроенная подмена заблокированных треков из FkCensorData.
+    in property <bool> fkcensor-on: true;
+    in property <string> fkcensor-status;
     // Запуск вместе с Windows (сразу в трее).
     in property <bool> autostart;
     // На Linux нет трея и словарей официального клиента.

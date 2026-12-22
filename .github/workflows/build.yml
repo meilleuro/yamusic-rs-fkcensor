@@ -22,8 +22,8 @@ jobs:
         shell: bash
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Тег $GITHUB_REF_NAME, а в Cargo.toml версия $v"
+          if [[ "$GITHUB_REF_NAME" != "v$v"* ]]; then
+            echo "::error::Тег $GITHUB_REF_NAME не начинается с версии v$v из Cargo.toml"
             exit 1
           fi
 

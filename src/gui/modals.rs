@@ -350,6 +350,21 @@ impl Ctx {
                 st.cfg.discord_enabled = on;
                 st.cfg.save();
             }
+            "fkcensor" => {
+                let on = !app.get_fkcensor_on();
+                app.set_fkcensor_on(on);
+                yamusic_core::fkcensor::set_local_enabled(on);
+                app.set_fkcensor_status(yamusic_core::fkcensor::status_text().into());
+                let mut st = self.st.borrow_mut();
+                st.cfg.fkcensor_enabled = on;
+                st.cfg.save();
+                self.toast(if on { "Антицензура F_ckCensor включена" } else { "Антицензура F_ckCensor выключена" });
+            }
+            "fkcensor-reload" => {
+                yamusic_core::fkcensor::request_reload();
+                app.set_fkcensor_status(yamusic_core::fkcensor::status_text().into());
+                self.toast("Проверяю обновления базы F_ckCensor…");
+            }
             "autostart" => {
                 let on = !app.get_autostart();
                 if sys::set_autostart(on) {

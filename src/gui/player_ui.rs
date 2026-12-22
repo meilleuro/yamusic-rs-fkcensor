@@ -109,6 +109,7 @@ impl Ctx {
         }
         if app.get_page() == Page::Settings {
             app.set_discord_status(self.platform.discord_status().into());
+            app.set_fkcensor_status(yamusic_core::fkcensor::status_text().into());
         }
         if s.status == Status::Ready && self.st.borrow().net.is_none() {
             self.on_ready(&s.uid);

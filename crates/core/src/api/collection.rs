@@ -34,13 +34,34 @@ impl Api {
 
     pub fn collection_likes(&self) -> Res<(u64, Vec<Track>)> {
         let likes = self.get_raw("/landing-blocks/collection/playlist-with-likes?count=8")?;
-        let count = likes.pointer("/summary/count").and_then(|c| c.as_u64()).unwrap_or(0);
-        let tracks = likes.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
+        let mut count = likes.pointer("/summary/count").and_then(|c| c.as_u64()).unwrap_or(0);
+        let mut tracks: Vec<Track> = likes.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
+        let extra_ids = crate::fkcensor::active_liked_extra_ids();
+        if !extra_ids.is_empty() {
+            let custom_count = extra_ids.iter().filter(|id| crate::fkcensor::is_custom_id(id)).count() as u64;
+            count += custom_count;
+            let mut seen: std::collections::HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+            let missing: Vec<String> = extra_ids.into_iter().filter(|id| !seen.contains(id)).take(8).collect();
+            if !missing.is_empty() {
+                if let Ok(extra) = self.tracks(&missing) {
+                    let mut merged = Vec::new();
+                    for t in extra {
+                        if seen.insert(t.id.clone()) {
+                            merged.push(t);
+                        }
+                    }
+                    merged.extend(tracks);
+                    merged.truncate(8);
+                    tracks = merged;
+                }
+            }
+        }
         Ok((count, tracks))
     }
 
     /// `count` — сколько плейлистов и альбомов на вкладке.
     pub fn collection(&self, uid: &str, count: u32) -> Res<Collection> {
+        crate::fkcensor::set_uid(uid);
         let (likes_count, likes_preview) = self.collection_likes()?;
         let top = self.get_raw("/personal/top/artists/month?count=5").unwrap_or_default();
         let pls = self.get_raw(&format!("/landing-blocks/collection/playlists-liked-and-playlists-created?count={count}")).unwrap_or_default();
@@ -198,11 +219,25 @@ impl Api {
     }
 
     pub fn liked_ids(&self, uid: &str) -> Res<Vec<String>> {
+        crate::fkcensor::set_uid(uid);
         let v = self.get(&format!("/users/{uid}/likes/tracks"), &[])?;
-        Ok(v.pointer("/library/tracks")
+        let mut ids: Vec<String> = v
+            .pointer("/library/tracks")
             .and_then(|t| t.as_array())
             .map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let extra = crate::fkcensor::liked_extra_ids(uid);
+        if !extra.is_empty() {
+            let mut seen: std::collections::HashSet<String> = extra.iter().cloned().collect();
+            let mut merged = extra;
+            for id in ids {
+                if seen.insert(id.clone()) {
+                    merged.push(id);
+                }
+            }
+            ids = merged;
+        }
+        Ok(ids)
     }
 
     pub fn liked_tracks(&self, uid: &str) -> Res<Vec<Track>> {
@@ -214,6 +249,17 @@ impl Api {
     }
 
     pub fn like(&self, uid: &str, track_full_id: &str, remove: bool) -> Res<()> {
+        crate::fkcensor::set_uid(uid);
+        let (id, album_id) = match track_full_id.split_once(':') {
+            Some((i, a)) => (i, Some(a)),
+            None => (track_full_id, None),
+        };
+        if crate::fkcensor::is_ghost_or_custom(id) {
+            crate::fkcensor::queue_like_op(uid, id, album_id, remove);
+            if crate::fkcensor::is_custom_id(id) {
+                return Ok(());
+            }
+        }
         let action = if remove { "remove" } else { "add-multiple" };
         self.send(self.req(Method::POST, &format!("/users/{uid}/likes/tracks/{action}")).form(&[("track-ids", track_full_id)]))
             .map(|_| ())
@@ -258,7 +304,13 @@ impl Api {
         let mut tracks: Vec<Track> = items
             .iter()
             .enumerate()
-            .filter_map(|(index, i)| Some(playlist_entry_track(i, parse_track(i.get("track")?)?, revision, index)))
+            .filter_map(|(index, i)| {
+                let parsed = i
+                    .get("track")
+                    .and_then(parse_track)
+                    .or_else(|| s(i.get("id")).and_then(|id| crate::fkcensor::fallback_track(&id)));
+                Some(playlist_entry_track(i, parsed?, revision, index))
+            })
             .collect();
         if tracks.is_empty() && !items.is_empty() {
             let ids: Vec<String> = items.iter().filter_map(|i| s(i.get("id"))).collect();

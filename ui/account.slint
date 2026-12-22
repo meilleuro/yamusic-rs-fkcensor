@@ -607,6 +607,21 @@ export component SettingsPage inherits Rectangle {
             VerticalLayout {
                 spacing: 8px;
                 SettingItem {
+                    title: T.t("Антицензура (F_ckCensor)");
+                    desc: App.fkcensor-on && App.fkcensor-status != "" ? App.fkcensor-status : T.t("Автоматическая подмена заблокированных треков из базы FkCensorData");
+                    toggle: true;
+                    on: App.fkcensor-on;
+                    clicked => { App.setting("fkcensor"); }
+                }
+                if App.fkcensor-on: SettingItem {
+                    title: T.t("Обновить базу F_ckCensor");
+                    desc: T.t("Проверить обновления списка замен на GitHub прямо сейчас");
+                    clicked => { App.setting("fkcensor-reload"); }
+                }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                SettingItem {
                     title: T.t("Статус в Discord");
                     desc: App.discord-on && App.discord-status != "" ? App.discord-status : T.t("Показывать в профиле Discord, что вы слушаете");
                     toggle: true;

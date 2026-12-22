@@ -546,7 +546,7 @@ pub fn plain_text(html: &str) -> String {
     out.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string()
 }
 
-pub(super) fn s(v: Option<&Value>) -> Option<String> {
+pub(crate) fn s(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -554,7 +554,7 @@ pub(super) fn s(v: Option<&Value>) -> Option<String> {
     }
 }
 
-pub(super) fn str_of(v: &Value, key: &str) -> String {
+pub(crate) fn str_of(v: &Value, key: &str) -> String {
     s(v.get(key)).unwrap_or_default()
 }
 
@@ -616,6 +616,8 @@ pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
 }
 
 pub fn parse_track(v: &Value) -> Option<Track> {
+    let owned = crate::fkcensor::apply_track_json(v);
+    let v = owned.as_ref();
     if v.get("available").and_then(|x| x.as_bool()) == Some(false) {
         return None;
     }
@@ -697,6 +699,8 @@ fn mood_of(v: &Value) -> Option<Mood> {
 }
 
 pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
+    let owned = crate::fkcensor::apply_artist_json(v);
+    let v = owned.as_ref();
     Some(Artist {
         id: s(v.get("id"))?,
         name: v.get("name")?.as_str()?.to_string(),
@@ -726,7 +730,9 @@ pub(super) fn radio_list(v: &Value) -> Vec<RadioStation> {
     v.as_array().into_iter().flatten().filter_map(station).collect()
 }
 
-pub(super) fn parse_album(v: &Value) -> Option<Album> {
+pub(crate) fn parse_album(v: &Value) -> Option<Album> {
+    let owned = crate::fkcensor::apply_album_json(v);
+    let v = owned.as_ref();
     let artist_list = artists_of(v);
     Some(Album {
         id: s(v.get("id"))?,

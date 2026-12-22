@@ -252,6 +252,9 @@ impl Engine {
         s.repeat = self.q.repeat;
         s.shuffle = self.q.shuffle;
         s.upcoming = upcoming;
+        let np_track = s.track.clone();
+        drop(s);
+        crate::fkcensor::update_playback(np_track.as_ref(), playing, pos);
     }
 
     fn tick(&mut self) {

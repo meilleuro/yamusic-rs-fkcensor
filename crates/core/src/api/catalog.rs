@@ -121,18 +121,77 @@ impl Api {
             v.sort_by_key(|c| std::cmp::Reverse(c.year.get(..4).and_then(|y| y.parse::<u32>().ok()).unwrap_or(0)));
             v
         };
+        let mut popular_all: Vec<Track> = tracks
+            .get("tracks")
+            .and_then(|t| t.as_array())
+            .map(|a| a.iter().filter_map(parse_track).collect())
+            .unwrap_or_default();
+        let pop_ins = crate::fkcensor::artist_track_insertions(id);
+        if !pop_ins.is_empty() {
+            let have: std::collections::HashSet<String> = popular_all.iter().map(|t| t.id.clone()).collect();
+            let missing_ids: Vec<String> = pop_ins
+                .iter()
+                .map(|x| x.release_id.clone())
+                .filter(|rid| !have.contains(rid))
+                .collect();
+            if !missing_ids.is_empty() {
+                if let Ok(extra) = self.tracks(&missing_ids) {
+                    let mut by_id: HashMap<String, Track> = extra.into_iter().map(|t| (t.id.clone(), t)).collect();
+                    let mut seen = have;
+                    for ins in pop_ins {
+                        if seen.insert(ins.release_id.clone()) {
+                            if let Some(t) = by_id.remove(&ins.release_id) {
+                                crate::fkcensor::insert_at(&mut popular_all, t, ins.index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        popular_all.truncate(if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 });
+
+        let mut studio = by_year(block("artist-studio-albums"));
+        let mut albums = by_year(block("artist-albums"));
+        let album_ins = crate::fkcensor::artist_album_insertions(id);
+        if !album_ins.is_empty() {
+            let mut have_targets: std::collections::HashSet<String> = studio
+                .iter()
+                .chain(albums.iter())
+                .map(|c| c.target.clone())
+                .collect();
+            for ins in album_ins {
+                let target = super::target::album(&ins.release_id);
+                if !have_targets.insert(target) {
+                    continue;
+                }
+                let album = crate::fkcensor::revive_album(&ins.release_id)
+                    .or_else(|| self.get(&format!("/albums/{}", ins.release_id), &[]).ok().and_then(|v| parse_album(&v)));
+                if let Some(al) = album {
+                    let is_album = al.kind == "album" || al.kind.is_empty();
+                    let card = album_card(&al);
+                    if is_album {
+                        crate::fkcensor::insert_at(&mut studio, card, ins.index);
+                    } else {
+                        crate::fkcensor::insert_at(&mut albums, card, ins.index);
+                    }
+                }
+            }
+            studio = by_year(studio);
+            albums = by_year(albums);
+        }
+
         Ok(ArtistFull {
             id: a.id.clone(),
             name: a.name.clone(),
             cover: a.cover.clone(),
             color: a.color,
             listeners: info.pointer("/stats/lastMonthListeners").and_then(|x| x.as_u64()),
-            popular: tracks.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).take(if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 }).collect()).unwrap_or_default(),
+            popular: popular_all,
             familiar_tracks: fam.pointer("/collection/trackCount").and_then(|x| x.as_u64()).unwrap_or(0)
                 + fam.pointer("/wave/trackCount").and_then(|x| x.as_u64()).unwrap_or(0),
             familiar_albums: fam.pointer("/collection/albumCount").and_then(|x| x.as_u64()).unwrap_or(0),
-            studio: by_year(block("artist-studio-albums")),
-            albums: by_year(block("artist-albums")),
+            studio,
+            albums,
             playlists: block("artist-playlists"),
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
@@ -269,10 +328,37 @@ impl Api {
 
     pub fn tracks(&self, ids: &[String]) -> Res<Vec<Track>> {
         let mut out = Vec::with_capacity(ids.len());
-        for chunk in ids.chunks(250) {
-            let v = self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", chunk.join(","))]))?;
-            if let Some(a) = v.as_array() {
-                out.extend(a.iter().filter_map(parse_track));
+        let mut real = Vec::new();
+        for id in ids {
+            let base = id.split(':').next().unwrap_or(id);
+            if crate::fkcensor::is_custom_id(base) {
+                if let Some(t) = crate::fkcensor::custom_track(base) {
+                    out.push(t);
+                }
+            } else {
+                real.push(id.clone());
+            }
+        }
+        let mut seen: std::collections::HashSet<String> = out.iter().map(|t| t.id.clone()).collect();
+        for chunk in real.chunks(250) {
+            if let Ok(v) = self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", chunk.join(","))])) {
+                if let Some(a) = v.as_array() {
+                    for t in a.iter().filter_map(parse_track) {
+                        seen.insert(t.id.clone());
+                        out.push(t);
+                    }
+                }
+            } else if !crate::fkcensor::enabled() {
+                return Err("не удалось загрузить треки".into());
+            }
+        }
+        for id in real {
+            let base = id.split(':').next().unwrap_or(&id);
+            if !seen.contains(base) {
+                if let Some(t) = crate::fkcensor::fallback_track(base) {
+                    seen.insert(t.id.clone());
+                    out.push(t);
+                }
             }
         }
         Ok(out)
@@ -280,7 +366,42 @@ impl Api {
 
     pub fn search(&self, text: &str, kind: &str) -> Res<Search> {
         let v = self.get("/search", &[("text", text), ("type", kind), ("page", "0"), ("nocorrect", "false")])?;
-        Ok(parse_search(&v))
+        let mut res = parse_search(&v);
+        if matches!(kind, "all" | "track" | "album") {
+            let (extra_ids, extra_albums) = crate::fkcensor::search_extra(text);
+            if matches!(kind, "all" | "track") && !extra_ids.is_empty() {
+                let mut seen: std::collections::HashSet<String> = res.tracks.iter().map(|t| t.id.clone()).collect();
+                let missing: Vec<String> = extra_ids.into_iter().filter(|id| !seen.contains(id)).collect();
+                if !missing.is_empty() {
+                    if let Ok(extra_tracks) = self.tracks(&missing) {
+                        let mut prepend = Vec::new();
+                        for t in extra_tracks {
+                            if seen.insert(t.id.clone()) {
+                                prepend.push(t);
+                            }
+                        }
+                        if !prepend.is_empty() {
+                            prepend.extend(res.tracks);
+                            res.tracks = prepend;
+                        }
+                    }
+                }
+            }
+            if matches!(kind, "all" | "album") && !extra_albums.is_empty() {
+                let mut seen: std::collections::HashSet<String> = res.albums.iter().map(|a| a.id.clone()).collect();
+                let mut prepend = Vec::new();
+                for a in extra_albums {
+                    if seen.insert(a.id.clone()) {
+                        prepend.push(a);
+                    }
+                }
+                if !prepend.is_empty() {
+                    prepend.extend(res.albums);
+                    res.albums = prepend;
+                }
+            }
+        }
+        Ok(res)
     }
 
     /// Подсказки поиска: лучший результат и варианты запроса.
@@ -339,17 +460,105 @@ impl Api {
     }
 
     pub fn artist_tracks(&self, id: &str) -> Res<Vec<Track>> {
-        collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
+        let mut tracks = collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))?;
+        let ins = crate::fkcensor::artist_track_insertions(id);
+        if !ins.is_empty() {
+            let mut seen: std::collections::HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+            let missing: Vec<String> = ins.iter().map(|x| x.release_id.clone()).filter(|rid| !seen.contains(rid)).collect();
+            if !missing.is_empty() {
+                if let Ok(extra) = self.tracks(&missing) {
+                    let mut by_id: HashMap<String, Track> = extra.into_iter().map(|t| (t.id.clone(), t)).collect();
+                    for item in ins {
+                        if seen.insert(item.release_id.clone()) {
+                            if let Some(t) = by_id.remove(&item.release_id) {
+                                crate::fkcensor::insert_at(&mut tracks, t, item.index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(tracks)
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {
-        let v = self.get(&format!("/albums/{id}/with-tracks"), &[])?;
-        let album = parse_album(&v).ok_or("нет данных об альбоме")?;
-        Ok((album, album_tracks(&v)))
+        let fetched = self.get(&format!("/albums/{id}/with-tracks"), &[]);
+        let (album, mut tracks) = match fetched {
+            Ok(ref v) => match parse_album(v) {
+                Some(al) => (al, album_tracks(v)),
+                None => match crate::fkcensor::revive_album(id) {
+                    Some(al) => (al, Vec::new()),
+                    None => return Err("нет данных об альбоме".into()),
+                },
+            },
+            Err(e) => match crate::fkcensor::revive_album(id) {
+                Some(al) => (al, Vec::new()),
+                None => return Err(e),
+            },
+        };
+        if let Some(vols) = crate::fkcensor::album_volume_ids(id) {
+            let mut by_id: HashMap<String, Track> = tracks.into_iter().map(|t| (t.id.clone(), t)).collect();
+            let missing: Vec<String> = vols
+                .iter()
+                .flatten()
+                .filter(|tid| !by_id.contains_key(tid.as_str()))
+                .cloned()
+                .collect();
+            if !missing.is_empty() {
+                if let Ok(extra) = self.tracks(&missing) {
+                    for t in extra {
+                        by_id.insert(t.id.clone(), t);
+                    }
+                }
+            }
+            let mut rebuilt = Vec::new();
+            let multi = vols.len() > 1;
+            for (k, vol) in vols.iter().enumerate() {
+                let start = rebuilt.len();
+                for (pos, tid) in vol.iter().enumerate() {
+                    if let Some(mut t) = by_id.remove(tid) {
+                        if t.position.is_none() {
+                            t.position = Some((pos + 1) as u32);
+                        }
+                        if t.album_id.is_none() {
+                            t.album_id = Some(album.id.clone());
+                        }
+                        if t.album_title.is_empty() {
+                            t.album_title = album.title.clone();
+                        }
+                        rebuilt.push(t);
+                    }
+                }
+                if multi {
+                    if let Some(first) = rebuilt.get_mut(start) {
+                        first.disk.get_or_insert(k as u32 + 1);
+                    }
+                }
+            }
+            for (_, t) in by_id {
+                rebuilt.push(t);
+            }
+            tracks = rebuilt;
+        }
+        Ok((album, tracks))
     }
 
     pub fn lyrics(&self, track_id: &str) -> Res<Lyrics> {
         let mut out = Lyrics::default();
+        if let Some((url, is_lrc)) = crate::fkcensor::lyrics_source(track_id) {
+            if let Ok((status, text)) = self.send_text(self.http.get(&url)) {
+                if status.is_success() && !text.trim().is_empty() {
+                    out.source = "F_ckCensor".into();
+                    if is_lrc {
+                        out.synced = parse_lrc(&text);
+                    }
+                    if out.synced.is_empty() {
+                        out.text = text.lines().map(|l| l.trim_end().to_string()).collect();
+                    }
+                    return Ok(out);
+                }
+            }
+        }
         for format in ["LRC", "TEXT"] {
             let ts = now().as_secs().to_string();
             let sg = sign(&format!("{track_id}{ts}"))?;
